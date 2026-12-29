@@ -708,6 +708,9 @@ function M.run_task(task)
         if opts.env then
             opt = tbl_extend(opt, { env = opts.env })
         end
+        if opts.encoding then
+            opt = tbl_extend(opt, { encoding = opts.encoding })
+        end
         local problemMatcher = task.problemMatcher or {}
         if isBackground then
             run_backgroud(cmd, opt, problemMatcher)

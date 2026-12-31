@@ -14,19 +14,25 @@ local enter_win = false
 local bufnr = -1
 ---@type integer
 local winid = -1
----@type integer
-local jobid = 0
----@type integer
-local done_count = 0
----@type any
-local start_time = nil
 
-local run_status = {
-    is_running = false,
-    has_errors = false,
-    exit_code = 0,
-    exit_signal = 0,
-}
+---@class CodeRunnerJob
+---@field id integer logical runner id, returned by open()
+---@field real_id integer job.nvim job id
+---@field cmd string command line of the job
+---@field keep boolean not stopped by the next open()
+---@field show boolean output is written to the runner window
+---@field start_time any
+---@field is_running boolean
+---@field has_errors boolean
+
+---@type table<integer, CodeRunnerJob> logical id -> live job
+local jobs = {}
+---@type table<integer, CodeRunnerJob> job.nvim id -> live job
+local real_jobs = {}
+---@type integer logical id of the job which owns the runner window, 0 if none
+local fg_jobid = 0
+---@type integer number of finished jobs
+local done_count = 0
 
 ---@param t1? table
 ---@param t2? table
@@ -73,30 +79,56 @@ local function update_statusline()
     end
 end
 
-local function stop_runner()
-    if run_status.is_running then
-        run_status.is_running = false
-        if jobid > 0 then
-            logger.debug('stop runner:' .. jobid)
-            job.stop(jobid)
-        end
+--- Stop the job which owns the runner window. Its exit callback is ignored.
+local function discard_foreground()
+    if fg_jobid == 0 then
+        return
     end
+    local state = jobs[fg_jobid]
+    fg_jobid = 0
+    if not state then
+        return
+    end
+    jobs[state.id] = nil
+    real_jobs[state.real_id] = nil
+    if state.is_running then
+        logger.debug('stop runner:' .. state.real_id)
+        job.stop(state.real_id, 15)
+    end
+end
+
+--- Send SIGTERM to the job which owns the runner window.
+local function stop_foreground()
+    local state = jobs[fg_jobid]
+    if state and state.is_running then
+        logger.debug('stop runner:' .. state.real_id)
+        job.stop(state.real_id, 15)
+    end
+end
+
+--- Close the runner window without touching running jobs.
+local function delete_window()
+    if win_valid() then
+        pcall(vim.api.nvim_win_close, winid, true)
+    end
+    if buf_valid() then
+        pcall(vim.cmd.bdelete, bufnr)
+    end
+    winid = -1
+    bufnr = -1
 end
 
 local function close_win()
-    stop_runner()
-    if buf_valid() then
-        vim.cmd.bdelete(bufnr)
-    end
-    bufnr = -1
-    winid = -1
+    discard_foreground()
+    delete_window()
 end
 
 local function insert()
+    local state = jobs[fg_jobid]
     vim.fn.inputsave()
     local input = vim.fn.input('input >')
-    if vim.fn.empty(input) == 0 and run_status.is_running and jobid > 0 then
-        job.send(jobid, input)
+    if vim.fn.empty(input) == 0 and state and state.is_running then
+        job.send(state.real_id, input)
     end
     vim.cmd('normal! :')
     vim.fn.inputrestore()
@@ -136,13 +168,13 @@ local function open_win()
     end
     vim.keymap.set('n', 'q', close_win, { buffer = bufnr })
     vim.keymap.set('n', 'i', insert, { buffer = bufnr })
-    vim.keymap.set('n', '<C-c>', stop_runner, { buffer = bufnr })
+    vim.keymap.set('n', '<C-c>', stop_foreground, { buffer = bufnr })
     local augroup = vim.api.nvim_create_augroup('spacevim_runner', { clear = true })
     vim.api.nvim_create_autocmd('BufWipeout', {
         group = augroup,
         buffer = bufnr,
         callback = function()
-            stop_runner()
+            discard_foreground()
             bufnr = -1
             winid = -1
         end,
@@ -151,13 +183,6 @@ end
 
 --- Remove all output of the previous run.
 local function reset_output()
-    jobid = 0
-    run_status = {
-        is_running = false,
-        has_errors = false,
-        exit_code = 0,
-        exit_signal = 0,
-    }
     if not buf_valid() then
         return
     end
@@ -199,66 +224,21 @@ local function transform(spec, data)
     return out
 end
 
+---@param state CodeRunnerJob
 ---@param code integer
 ---@param signal integer
-local function finish(code, signal)
-    run_status.is_running = false
-    run_status.exit_code = code
-    run_status.exit_signal = signal
-    done_count = done_count + 1
-    local elapsed = '0'
-    if start_time then
-        elapsed = util.trim(vim.fn.reltimestr(vim.fn.reltime(start_time)))
-    end
+local function write_done(state, code, signal)
+    local elapsed = util.trim(vim.fn.reltimestr(vim.fn.reltime(state.start_time)))
     write_lines({
         '',
-        '[Done] exited with code=' .. code .. ', signal=' .. signal .. ' in ' .. elapsed .. ' seconds',
+        '[Done] exited with code='
+            .. code
+            .. ', signal='
+            .. signal
+            .. ' in '
+            .. elapsed
+            .. ' seconds',
     })
-    update_statusline()
-end
-
---- Build the job callbacks for one job of {spec}.
----@param spec table merged runner spec of the job
----@param after_exit? fun(code: integer, signal: integer): boolean return true when a next step started
----@return table
-local function job_callbacks(spec, after_exit)
-    return {
-        on_stdout = function(id, data)
-            if id ~= jobid then
-                return
-            end
-            data = transform(spec, data)
-            write_lines(data)
-            if vim.is_callable(spec.on_stdout) then
-                spec.on_stdout(data)
-            end
-            update_statusline()
-        end,
-        on_stderr = function(id, data)
-            if id ~= jobid then
-                return
-            end
-            run_status.has_errors = true
-            data = transform(spec, data)
-            write_lines(data)
-            if vim.is_callable(spec.on_stderr) then
-                spec.on_stderr(data)
-            end
-            update_statusline()
-        end,
-        on_exit = function(id, code, signal)
-            if id ~= jobid then
-                return
-            end
-            if after_exit and after_exit(code, signal) then
-                return
-            end
-            finish(code, signal)
-            if vim.is_callable(spec.on_exit) then
-                spec.on_exit(code, signal)
-            end
-        end,
-    }
 end
 
 ---@param exe? string|string[]|fun(): string|string[]
@@ -332,8 +312,9 @@ local function display_cmd(cmd, spec)
     return str
 end
 
+---@param real_id integer job.nvim job id
 ---@param spec table
-local function send_stdin(spec)
+local function send_stdin(real_id, spec)
     local range = spec.range or { 1, '$' }
     local text
     if type(spec.file) == 'string' and spec.file ~= '' then
@@ -341,19 +322,100 @@ local function send_stdin(spec)
     else
         text = vim.fn.getline(range[1], range[2])
     end
-    job.send(jobid, text)
-    job.chanclose(jobid, 'stdin')
+    job.send(real_id, text)
+    job.chanclose(real_id, 'stdin')
 end
 
+--- Start one job and track its state.
+---
+--- {alias_id} makes the new job reuse the logical id of a previous job, so a
+--- two-step runner keeps one stable id for its whole lifetime.
 ---@param cmd string|string[]
 ---@param spec table
----@param callbacks table
----@return integer
-local function start_job(cmd, spec, callbacks)
+---@param after_exit? fun(code: integer, signal: integer): boolean return true when a next step started
+---@param alias_id? integer
+---@return integer logical runner id, or a negative/zero value on failure
+local function start_job(cmd, spec, after_exit, alias_id)
+    local state = {
+        id = 0,
+        real_id = 0,
+        cmd = display_cmd(cmd, spec),
+        keep = spec.keep == true,
+        show = spec.show == true and spec.keep ~= true,
+        start_time = vim.fn.reltime(),
+        is_running = true,
+        has_errors = false,
+    }
+
+    local function detach()
+        if jobs[state.id] == state then
+            jobs[state.id] = nil
+        end
+        if real_jobs[state.real_id] == state then
+            real_jobs[state.real_id] = nil
+        end
+    end
+
+    local function on_stdout(id, data)
+        if real_jobs[id] ~= state then
+            return
+        end
+        data = transform(spec, data)
+        if state.show then
+            write_lines(data)
+            update_statusline()
+        end
+        if vim.is_callable(spec.on_stdout) then
+            pcall(spec.on_stdout, data)
+        end
+    end
+
+    local function on_stderr(id, data)
+        if real_jobs[id] ~= state then
+            return
+        end
+        state.has_errors = true
+        data = transform(spec, data)
+        if state.show then
+            write_lines(data)
+            update_statusline()
+        end
+        if vim.is_callable(spec.on_stderr) then
+            pcall(spec.on_stderr, data)
+        end
+    end
+
+    local function on_exit(id, code, signal)
+        if real_jobs[id] ~= state then
+            return
+        end
+        state.is_running = false
+        real_jobs[id] = nil
+        if after_exit and after_exit(code, signal) then
+            -- the next step has registered itself, drop the finished one
+            if jobs[state.id] == state then
+                jobs[state.id] = nil
+            end
+            return
+        end
+        detach()
+        done_count = done_count + 1
+        if fg_jobid == state.id then
+            fg_jobid = 0
+        end
+        if state.show then
+            write_done(state, code, signal)
+            update_statusline()
+        end
+        if vim.is_callable(spec.on_exit) then
+            pcall(spec.on_exit, code, signal)
+        end
+    end
+
     local opts = {
-        on_stdout = callbacks.on_stdout,
-        on_stderr = callbacks.on_stderr,
-        on_exit = callbacks.on_exit,
+        on_stdout = on_stdout,
+        on_stderr = on_stderr,
+        on_exit = on_exit,
     }
     if spec.cwd then
         opts.cwd = spec.cwd
@@ -364,37 +426,44 @@ local function start_job(cmd, spec, callbacks)
     if spec.encoding then
         opts.encoding = spec.encoding
     end
-    jobid = job.start(cmd, opts)
-    if jobid > 0 then
-        run_status = {
-            is_running = true,
-            has_errors = false,
-            exit_code = 0,
-            exit_signal = 0,
-        }
-        if spec.usestdin then
-            send_stdin(spec)
-        end
+    local real_id = job.start(cmd, opts)
+    if real_id <= 0 then
+        return real_id
     end
-    return jobid
+    state.real_id = real_id
+    state.id = alias_id or real_id
+    jobs[state.id] = state
+    real_jobs[real_id] = state
+    if not state.keep then
+        fg_jobid = state.id
+    end
+    if spec.usestdin then
+        send_stdin(real_id, spec)
+    end
+    return state.id
 end
 
 ---@param cmd string|string[]
 ---@param id integer job id returned by job.start
-local function report_job_error(cmd, id)
+---@param show boolean output can be written to the runner window
+---@return integer id
+local function report_job_error(cmd, id, show)
+    local msg
     if id == 0 then
-        write_lines({ '', '[Error] invalid runner command' })
-        return
+        msg = 'invalid runner command'
+    elseif id == -2 then
+        msg = 'cwd is not a directory'
+    else
+        local exe = type(cmd) == 'table' and (cmd[1] or '') or tostring(cmd)
+        msg = exe .. ' is not executable, make sure ' .. exe .. ' is in your PATH'
     end
-    if id == -2 then
-        write_lines({ '', '[Error] cwd is not a directory' })
-        return
+    if show and buf_valid() then
+        write_lines({ '', '[Error] ' .. msg })
+        update_statusline()
+    else
+        vim.notify('code-runner: ' .. msg, vim.log.levels.ERROR)
     end
-    local exe = type(cmd) == 'table' and (cmd[1] or '') or tostring(cmd)
-    write_lines({
-        '',
-        '[Error] ' .. exe .. ' is not executable, make sure ' .. exe .. ' is in your PATH',
-    })
+    return id
 end
 
 --- Resolve the file path passed to the command.
@@ -418,28 +487,33 @@ end
 --- Run a single runner spec.
 ---@param runner table
 ---@param opts table
+---@return integer
 local function run_spec(runner, opts)
     local file = resolve_file(runner, opts)
     local spec = extend(extend(runner, opts), { file = file })
     local cmd = build_cmd(spec, file)
     local display = display_cmd(cmd, spec)
     logger.info('   cmd:' .. display)
-    write_lines({ '[Running] ' .. display, '', string.rep('-', 20) })
-    local id = start_job(cmd, spec, job_callbacks(spec))
-    if id <= 0 then
-        report_job_error(cmd, id)
+    if spec.show then
+        write_lines({ '[Running] ' .. display, '', string.rep('-', 20) })
     end
+    local id = start_job(cmd, spec)
+    if id <= 0 then
+        return report_job_error(cmd, id, spec.show)
+    end
+    return id
 end
 
 --- Run a two-step runner spec: `{ compile_spec, run_spec }`.
 ---@param runner table
 ---@param opts table
+---@return integer
 local function run_two_step(runner, opts)
     local compile_spec = runner[1]
     local run_spec_raw = runner[2]
     if type(compile_spec) ~= 'table' then
         vim.notify('code-runner: invalid compile spec', vim.log.levels.WARN)
-        return
+        return 0
     end
 
     local file = resolve_file(compile_spec, opts)
@@ -454,12 +528,17 @@ local function run_two_step(runner, opts)
     local cmd = build_compile_cmd(spec, target, file)
     local display = display_cmd(cmd, spec)
     logger.debug('compile cmd:' .. display)
-    write_lines({
-        '[Compile] ' .. display,
-        '[Running] ' .. target,
-        '',
-        string.rep('-', 20),
-    })
+    if spec.show then
+        write_lines({
+            '[Compile] ' .. display,
+            '[Running] ' .. target,
+            '',
+            string.rep('-', 20),
+        })
+    end
+
+    ---@type integer
+    local compile_id = 0
 
     local function after_compile(code, signal)
         if code ~= 0 or signal ~= 0 then
@@ -474,22 +553,24 @@ local function run_two_step(runner, opts)
             run_spec_tbl = extend(opts, { file = target, usestdin = false })
             run_cmd = { target }
         end
-        local id = start_job(run_cmd, run_spec_tbl, job_callbacks(run_spec_tbl))
+        local id = start_job(run_cmd, run_spec_tbl, nil, compile_id)
         if id <= 0 then
-            report_job_error(run_cmd, id)
+            report_job_error(run_cmd, id, run_spec_tbl.show)
             return false
         end
         return true
     end
 
-    local id = start_job(cmd, spec, job_callbacks(spec, after_compile))
-    if id <= 0 then
-        report_job_error(cmd, id)
+    compile_id = start_job(cmd, spec, after_compile)
+    if compile_id <= 0 then
+        return report_job_error(cmd, compile_id, spec.show)
     end
+    return compile_id
 end
 
 ---@param runner string|table runner spec
 ---@param opts table per-call overrides
+---@return integer
 local function dispatch(runner, opts)
     if type(runner) == 'string' then
         local file = resolve_file(runner, opts)
@@ -502,19 +583,20 @@ local function dispatch(runner, opts)
             end
         end
         logger.info('   cmd:' .. cmd)
-        write_lines({ '[Running] ' .. cmd, '', string.rep('-', 20) })
         local spec = extend(opts, { file = file })
-        local id = start_job(cmd, spec, job_callbacks(spec))
-        if id <= 0 then
-            report_job_error(cmd, id)
+        if spec.show then
+            write_lines({ '[Running] ' .. cmd, '', string.rep('-', 20) })
         end
-        return
+        local id = start_job(cmd, spec)
+        if id <= 0 then
+            return report_job_error(cmd, id, spec.show)
+        end
+        return id
     end
     if vim.islist(runner) and #runner >= 1 then
-        run_two_step(runner, opts)
-        return
+        return run_two_step(runner, opts)
     end
-    run_spec(runner, opts)
+    return run_spec(runner, opts)
 end
 
 --- Open the runner window and execute a runner spec.
@@ -527,12 +609,17 @@ end
 --- - `nil`: use the runner registered for the filetype of current buffer
 ---
 --- {opts} holds per-call overrides: `file`, `cwd`, `env`, `args`, `usestdin`,
---- `range`, `transform`, `encoding`, `on_stdout`, `on_stderr`, `on_exit`.
+--- `range`, `transform`, `encoding`, `on_stdout`, `on_stderr`, `on_exit`,
+--- `keep`, `show`.
+---
+--- `keep = true` keeps the job alive when the next `open()` is called, and its
+--- output is never written to the runner window. `show = false` runs the job
+--- without opening the runner window. Both default to `false` and `true`.
+---
 ---@param spec? string|table
 ---@param opts? table
+---@return integer job id, use it with stop()
 function M.open(spec, opts)
-    stop_runner()
-    reset_output()
     opts = opts or {}
     local runner = spec
     if runner == nil then
@@ -543,21 +630,45 @@ function M.open(spec, opts)
             'code-runner: no runner configured for filetype=' .. vim.bo.filetype,
             vim.log.levels.WARN
         )
-        return
+        return 0
     end
     if type(runner) ~= 'string' and type(runner) ~= 'table' then
         vim.notify(
             'code-runner: invalid runner for filetype=' .. vim.bo.filetype,
             vim.log.levels.WARN
         )
-        return
+        return 0
     end
+    local keep = opts.keep
+    if keep == nil and type(runner) == 'table' then
+        keep = runner.keep
+    end
+    keep = keep == true
+    local show = opts.show
+    if show == nil and type(runner) == 'table' then
+        show = runner.show
+    end
+    if show == nil then
+        show = true
+    end
+    -- a kept job never owns the runner window, so it cannot display output
+    show = show == true and not keep
+
+    if not keep then
+        discard_foreground()
+        if show then
+            reset_output()
+            open_win()
+        else
+            delete_window()
+        end
+    end
+
     logger.debug('runner is:\n' .. vim.inspect(runner))
     logger.debug('opt is:\n' .. vim.inspect(opts))
-    start_time = vim.fn.reltime()
-    open_win()
-    dispatch(runner, opts)
+    local id = dispatch(runner, extend(opts, { keep = keep, show = show }))
     update_statusline()
+    return id
 end
 
 --- Pick a file via OS dialog and run the runner of its filetype.
@@ -579,10 +690,7 @@ function M.select_file()
     logger.debug('selected file is:' .. file)
     local ft = vim.filetype.match({ filename = file })
     if not ft then
-        vim.notify(
-            'code-runner: failed to detect filetype of ' .. file,
-            vim.log.levels.WARN
-        )
+        vim.notify('code-runner: failed to detect filetype of ' .. file, vim.log.levels.WARN)
         return
     end
     local runner = runners[ft]
@@ -599,11 +707,58 @@ function M.get(ft)
     return runners[ft] or ''
 end
 
----@return string
-function M.status()
-    return string.format(' %d running, %d done', run_status.is_running and 1 or 0, done_count)
+--- List the live jobs.
+---@return { id: integer, cmd: string, keep: boolean, show: boolean, is_running: boolean, has_errors: boolean }[]
+function M.jobs()
+    local list = {}
+    for _, state in pairs(jobs) do
+        table.insert(list, {
+            id = state.id,
+            cmd = state.cmd,
+            keep = state.keep,
+            show = state.show,
+            is_running = state.is_running,
+            has_errors = state.has_errors,
+        })
+    end
+    table.sort(list, function(a, b)
+        return a.id < b.id
+    end)
+    return list
 end
 
+--- Stop a job. When {id} is omitted, all live jobs are stopped.
+---@param id? integer job id returned by open()
+function M.stop(id)
+    if id == nil then
+        for _, state in pairs(jobs) do
+            if state.is_running then
+                logger.debug('stop runner:' .. state.real_id)
+                job.stop(state.real_id, 15)
+            end
+        end
+        return
+    end
+    local state = jobs[id]
+    if state and state.is_running then
+        logger.debug('stop runner:' .. state.real_id)
+        job.stop(state.real_id, 15)
+    end
+end
+
+---@return string
+function M.status()
+    local running = 0
+    for _, state in pairs(jobs) do
+        if state.is_running then
+            running = running + 1
+        end
+    end
+    return string.format(' %d running, %d done', running, done_count)
+end
+
+--- Close the runner window. Jobs started with `keep = true` keep running,
+--- use `stop()` to stop them.
 function M.close()
     close_win()
 end

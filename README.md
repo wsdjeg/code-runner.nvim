@@ -28,7 +28,10 @@ Async Code Runner for Neovim
     - [transform](#transform)
     - [encoding](#encoding)
     - [callbacks](#callbacks)
+    - [keep](#keep)
+    - [show](#show)
 - [Two-step Runners](#two-step-runners)
+- [Background Jobs](#background-jobs)
 - [open() Options](#open-options)
 - [APIs](#apis)
 - [Self-Promotion](#self-promotion)
@@ -92,8 +95,23 @@ require('code-runner').open({ exe = 'lua', opt = { '-' }, usestdin = true }, {
 })
 ```
 
-> code-runner.nvim only runs runner specs. Tasks (background jobs, problem
-> matchers) are handled by [tasks.nvim](https://github.com/wsdjeg/tasks.nvim),
+4. run a background job which is not closed by the next `open()`:
+
+```lua
+require('code-runner').open('npm run watch', {
+	file = false,
+	cwd = vim.fn.getcwd(),
+	keep = true,
+	show = false,
+	on_stdout = function(lines) end,
+	on_stderr = function(lines) end,
+	on_exit = function(code, signal) end,
+})
+```
+
+> code-runner.nvim runs runner specs and owns every job it starts, including
+> background jobs (`keep` / `show`). Tasks (problem matchers, quickfix
+> filling) are handled by [tasks.nvim](https://github.com/wsdjeg/tasks.nvim),
 > which converts a task into a runner spec and calls `open()`.
 
 ## Runner Options
@@ -213,6 +231,9 @@ encoding of the job output, e.g. `'utf-8'`. It is passed to `job.start` as
 printed to the runner window. They receive the output lines (`on_stdout`,
 `on_stderr`) or `code` and `signal` (`on_exit`).
 
+They are called for every job, including jobs started with `keep = true` or
+`show = false`, where nothing is printed into the runner window.
+
 ```lua
 require('code-runner').open({
 	exe = 'cargo',
@@ -224,6 +245,43 @@ require('code-runner').open({
 	end,
 })
 ```
+
+### keep
+
+`keep = true` marks the job as persistent: it is **not** stopped by the next
+`open()` and its output is never written into the runner window, so it can not
+take over the window of another runner. Several kept jobs can run at the same
+time as a normal runner, each with its own output handling, exit handling and
+elapsed time.
+
+Default is `false`, a new `open()` replaces the previous job.
+
+```lua
+local id = require('code-runner').open('npm run watch', {
+	file = false,
+	keep = true,
+})
+-- stop it later
+require('code-runner').stop(id)
+```
+
+Jobs started with `keep = true` are also left running by `close()`.
+
+### show
+
+`show = false` runs the job without opening the runner window: no window is
+created, no buffer is written, focus is not stolen. The job still runs
+normally - `on_stdout`, `on_stderr` and `on_exit` are called and the job is
+counted by `status()`.
+
+Default is `true`: the runner window is opened and shows the command and its
+output.
+
+When `show = false` and the command can not be started, the error is reported
+with `vim.notify(..., vim.log.levels.ERROR)` instead of being written into the
+runner window.
+
+`keep = true` implies no output window, so `show` has no effect for kept jobs.
 
 ## Two-step Runners
 
@@ -249,11 +307,42 @@ require('code-runner').setup({
   provided, is merged with the per-call `opts` and its own `exe`/`opt`/`args`
   are used; when omitted, the target itself is executed.
 - If compilation fails, the run step is skipped and `[Done]` shows the failure.
+- The job id returned by `open()` is the same for both steps.
+
+## Background Jobs
+
+`keep` and `show` are independent, but a persistent background task usually
+uses both:
+
+```lua
+-- foreground: replaced by the next task, output in the runner window
+local id = code_runner.open('make build', { file = false, cwd = dir })
+
+-- background: stays alive, no window, problem matcher driven by callbacks
+local watch = code_runner.open('npm run watch', {
+	file = false,
+	cwd = dir,
+	keep = true,
+	show = false,
+	on_stdout = function(lines) end,
+	on_stderr = function(lines) end,
+	on_exit = function(code, signal) end,
+})
+```
+
+- `open()` returns the job id, or `0` when nothing was started.
+- `stop(id)` stops one job, `stop()` stops all live jobs.
+- `status()` counts all live jobs, so concurrent background jobs are reflected.
+- `jobs()` lists the live jobs.
+
+Both options are per-call: they follow the same merged-spec rule as the other
+options, `open(spec, { keep = true })` does not modify the registered runner
+and does not leak into later calls.
 
 ## open() Options
 
 `open(spec, opts)` - the second argument holds per-call overrides, merged on top
-of `spec` without mutating the registered runner.
+of `spec` without mutating the registered runner. Returns the job id.
 
 | Key | Description |
 |-----|-------------|
@@ -266,15 +355,19 @@ of `spec` without mutating the registered runner.
 | `transform` | function to transform output lines |
 | `encoding` | output encoding |
 | `on_stdout` / `on_stderr` / `on_exit` | extra callbacks |
+| `keep` | keep the job when the next `open()` is called (default `false`) |
+| `show` | show the runner window for this job (default `true`) |
 
 ## APIs
 
 - `setup(opt)`: setup runners and options
-- `open(spec?, opts?)`: open runner window and execute a runner spec (uses the filetype runner by default)
-- `close()`: close code runner window
+- `open(spec?, opts?)`: open runner window and execute a runner spec (uses the filetype runner by default), returns the job id or `0`
+- `close()`: close code runner window, `keep = true` jobs keep running
+- `stop(id?)`: stop the job `id`, or all live jobs when `id` is omitted
+- `jobs()`: list live jobs, each with `id`, `cmd`, `keep`, `show`, `is_running`, `has_errors`
 - `get(ft)`: get default runner for specific filetype
 - `select_file()`: pick a file via dialog and run its filetype runner
-- `status()`: return `' N running, M done'`
+- `status()`: return `' N running, M done'`, counting all live jobs
 
 ## Self-Promotion
 

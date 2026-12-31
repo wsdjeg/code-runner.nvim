@@ -15,12 +15,16 @@ local bufnr = -1
 ---@type integer
 local winid = -1
 
+--- Maximum number of output lines recorded per job.
+local OUTPUT_LIMIT = 10000
+
 ---@class CodeRunnerJob
 ---@field id integer logical runner id, returned by open()
 ---@field real_id integer job.nvim job id
 ---@field cmd string command line of the job
 ---@field keep boolean not stopped by the next open()
----@field show boolean this job wants its output in the runner window
+---@field show boolean record output for the runner window
+---@field output string[] recorded output lines, capped at OUTPUT_LIMIT
 ---@field start_time any
 ---@field is_running boolean
 ---@field has_errors boolean
@@ -87,24 +91,37 @@ local function update_statusline()
     end
 end
 
---- Stop the job which owns the runner window. Its exit callback is ignored.
+--- Stop a job without waiting for it: it is dropped from the job tables, so
+--- its exit callback is ignored.
+---@param state CodeRunnerJob
+local function discard_job(state)
+    if jobs[state.id] == state then
+        jobs[state.id] = nil
+    end
+    if real_jobs[state.real_id] == state then
+        real_jobs[state.real_id] = nil
+    end
+    if win_owner == state.id then
+        win_owner = 0
+    end
+    if fg_jobid == state.id then
+        fg_jobid = 0
+    end
+    if state.is_running then
+        logger.debug('stop runner:' .. state.real_id)
+        job.stop(state.real_id, 15)
+    end
+end
+
+--- Stop the replaceable (keep = false) job. Its exit callback is ignored.
 local function discard_foreground()
     if fg_jobid == 0 then
         return
     end
     local state = jobs[fg_jobid]
     fg_jobid = 0
-    if not state then
-        return
-    end
-    if win_owner == state.id then
-        win_owner = 0
-    end
-    jobs[state.id] = nil
-    real_jobs[state.real_id] = nil
-    if state.is_running then
-        logger.debug('stop runner:' .. state.real_id)
-        job.stop(state.real_id, 15)
+    if state then
+        discard_job(state)
     end
 end
 
@@ -223,6 +240,34 @@ local function write_lines(new_lines)
     end
 end
 
+--- Remember output lines of a job, so the job can be shown in the runner
+--- window later, even when it does not own the window right now.
+---@param state CodeRunnerJob
+---@param lines string[]
+local function record_output(state, lines)
+    for _, line in ipairs(lines) do
+        state.output[#state.output + 1] = line
+    end
+    local extra = #state.output - OUTPUT_LIMIT
+    if extra > 0 then
+        state.output = vim.list_slice(state.output, extra + 1)
+    end
+end
+
+--- Record output of a job and print it when the job owns the runner window.
+---@param state CodeRunnerJob
+---@param lines string[]
+local function append_output(state, lines)
+    if not state.show or #lines == 0 then
+        return
+    end
+    record_output(state, lines)
+    if displayed(state) then
+        write_lines(lines)
+        update_statusline()
+    end
+end
+
 ---@param spec table
 ---@param data string[]
 ---@return string[]
@@ -241,9 +286,10 @@ end
 ---@param state CodeRunnerJob
 ---@param code integer
 ---@param signal integer
-local function write_done(state, code, signal)
+---@return string[]
+local function done_lines(state, code, signal)
     local elapsed = util.trim(vim.fn.reltimestr(vim.fn.reltime(state.start_time)))
-    write_lines({
+    return {
         '',
         '[Done] exited with code='
             .. code
@@ -252,7 +298,7 @@ local function write_done(state, code, signal)
             .. ' in '
             .. elapsed
             .. ' seconds',
-    })
+    }
 end
 
 ---@param exe? string|string[]|fun(): string|string[]
@@ -343,7 +389,8 @@ end
 --- Start one job and track its state.
 ---
 --- {alias_id} makes the new job reuse the logical id of a previous job, so a
---- two-step runner keeps one stable id for its whole lifetime.
+--- two-step runner keeps one stable id for its whole lifetime. The output of
+--- the previous job is kept, so the window keeps the compile output.
 ---@param cmd string|string[]
 ---@param spec table
 ---@param after_exit? fun(code: integer, signal: integer): boolean return true when a next step started
@@ -356,6 +403,7 @@ local function start_job(cmd, spec, after_exit, alias_id)
         cmd = display_cmd(cmd, spec),
         keep = spec.keep == true,
         show = spec.show == true,
+        output = {},
         start_time = vim.fn.reltime(),
         is_running = true,
         has_errors = false,
@@ -375,10 +423,7 @@ local function start_job(cmd, spec, after_exit, alias_id)
             return
         end
         data = transform(spec, data)
-        if displayed(state) then
-            write_lines(data)
-            update_statusline()
-        end
+        append_output(state, data)
         if vim.is_callable(spec.on_stdout) then
             pcall(spec.on_stdout, data)
         end
@@ -390,10 +435,7 @@ local function start_job(cmd, spec, after_exit, alias_id)
         end
         state.has_errors = true
         data = transform(spec, data)
-        if displayed(state) then
-            write_lines(data)
-            update_statusline()
-        end
+        append_output(state, data)
         if vim.is_callable(spec.on_stderr) then
             pcall(spec.on_stderr, data)
         end
@@ -414,10 +456,7 @@ local function start_job(cmd, spec, after_exit, alias_id)
         end
         detach()
         done_count = done_count + 1
-        if displayed(state) then
-            write_done(state, code, signal)
-            update_statusline()
-        end
+        append_output(state, done_lines(state, code, signal))
         if win_owner == state.id then
             win_owner = 0
         end
@@ -449,14 +488,22 @@ local function start_job(cmd, spec, after_exit, alias_id)
     end
     state.real_id = real_id
     state.id = alias_id or real_id
+    if alias_id then
+        local prev = jobs[alias_id]
+        if prev and prev.show and state.show then
+            record_output(state, prev.output)
+        end
+    end
     jobs[state.id] = state
     real_jobs[real_id] = state
     if not state.keep then
         fg_jobid = state.id
     end
-    if state.show then
+    if state.show and (not state.keep or win_owner == 0) then
+        -- a kept job only takes the window when no other job owns it
         win_owner = state.id
     end
+    append_output(state, spec.header or {})
     if spec.usestdin then
         send_stdin(real_id, spec)
     end
@@ -465,9 +512,9 @@ end
 
 ---@param cmd string|string[]
 ---@param id integer job id returned by job.start
----@param show boolean output can be written to the runner window
+---@param spec table
 ---@return integer id
-local function report_job_error(cmd, id, show)
+local function report_job_error(cmd, id, spec)
     local msg
     if id == 0 then
         msg = 'invalid runner command'
@@ -477,7 +524,8 @@ local function report_job_error(cmd, id, show)
         local exe = type(cmd) == 'table' and (cmd[1] or '') or tostring(cmd)
         msg = exe .. ' is not executable, make sure ' .. exe .. ' is in your PATH'
     end
-    if show and buf_valid() then
+    if spec.show and win_owner == 0 and buf_valid() then
+        write_lines(spec.header or {})
         write_lines({ '', '[Error] ' .. msg })
         update_statusline()
     else
@@ -515,11 +563,11 @@ local function run_spec(runner, opts)
     local display = display_cmd(cmd, spec)
     logger.info('   cmd:' .. display)
     if spec.show then
-        write_lines({ '[Running] ' .. display, '', string.rep('-', 20) })
+        spec.header = { '[Running] ' .. display, '', string.rep('-', 20) }
     end
     local id = start_job(cmd, spec)
     if id <= 0 then
-        return report_job_error(cmd, id, spec.show)
+        return report_job_error(cmd, id, spec)
     end
     return id
 end
@@ -549,12 +597,12 @@ local function run_two_step(runner, opts)
     local display = display_cmd(cmd, spec)
     logger.debug('compile cmd:' .. display)
     if spec.show then
-        write_lines({
+        spec.header = {
             '[Compile] ' .. display,
             '[Running] ' .. target,
             '',
             string.rep('-', 20),
-        })
+        }
     end
 
     ---@type integer
@@ -575,7 +623,7 @@ local function run_two_step(runner, opts)
         end
         local id = start_job(run_cmd, run_spec_tbl, nil, compile_id)
         if id <= 0 then
-            report_job_error(run_cmd, id, run_spec_tbl.show)
+            report_job_error(run_cmd, id, run_spec_tbl)
             return false
         end
         return true
@@ -583,7 +631,7 @@ local function run_two_step(runner, opts)
 
     compile_id = start_job(cmd, spec, after_compile)
     if compile_id <= 0 then
-        return report_job_error(cmd, compile_id, spec.show)
+        return report_job_error(cmd, compile_id, spec)
     end
     return compile_id
 end
@@ -605,11 +653,11 @@ local function dispatch(runner, opts)
         logger.info('   cmd:' .. cmd)
         local spec = extend(opts, { file = file })
         if spec.show then
-            write_lines({ '[Running] ' .. cmd, '', string.rep('-', 20) })
+            spec.header = { '[Running] ' .. cmd, '', string.rep('-', 20) }
         end
         local id = start_job(cmd, spec)
         if id <= 0 then
-            return report_job_error(cmd, id, spec.show)
+            return report_job_error(cmd, id, spec)
         end
         return id
     end
@@ -637,8 +685,9 @@ end
 --- `false` and `show` to `true`.
 ---
 --- The runner window has a single owner: a job started with `keep = true` only
---- displays when it is the current job, which means no other live job owns the
---- window. A job started with `keep = false` always takes the window over.
+--- displays when the window is free, which means no other live job owns it. A
+--- job started with `keep = false` always takes the window over. The output of
+--- every `show` job is recorded, so `focus()` can bring it to the window later.
 ---
 ---@param spec? string|table
 ---@param opts? table
@@ -687,12 +736,9 @@ function M.open(spec, opts)
             delete_window()
         end
     else
-        -- a kept job never takes over the window of another job, it only
-        -- displays when it is the current job
-        if win_owner ~= 0 then
-            show = false
-        end
-        if show then
+        -- a kept job records its output, but it only displays when the window
+        -- is free, it never takes the window of another job over
+        if show and win_owner == 0 then
             reset_output()
             open_win()
         end
@@ -741,8 +787,60 @@ function M.get(ft)
     return runners[ft] or ''
 end
 
+--- Bring a job back to the runner window.
+---
+--- Only jobs started with `show = true` record their output, so only they can
+--- be focused. Focusing replaces the foreground job exactly like `open()`
+--- does: a job which owns the runner window without `keep = true` is stopped,
+--- and so is the replaceable foreground job, unless it is the focused one.
+---
+---@param id integer job id returned by open()
+---@return boolean true when the job is shown in the runner window
+function M.focus(id)
+    local state = jobs[id]
+    if not state then
+        return false
+    end
+    if not state.show then
+        vim.notify(
+            'code-runner: job ' .. id .. ' has no recorded output (show = false)',
+            vim.log.levels.WARN
+        )
+        return false
+    end
+    if win_owner == id then
+        open_win()
+        return true
+    end
+    local owner = jobs[win_owner]
+    if owner and owner.id ~= id and not owner.keep then
+        -- the job in the runner window is replaced by the focused one
+        discard_job(owner)
+    end
+    if fg_jobid ~= 0 and fg_jobid ~= id then
+        discard_foreground()
+    end
+    win_owner = id
+    -- a kept job is not replaceable, it does not become the foreground job
+    fg_jobid = state.keep and 0 or id
+    open_win()
+    reset_output()
+    write_lines(state.output)
+    update_statusline()
+    return true
+end
+
+---@class CodeRunnerJobInfo
+---@field id integer
+---@field cmd string
+---@field keep boolean
+---@field show boolean
+---@field current boolean true when the job owns the runner window
+---@field is_running boolean
+---@field has_errors boolean
+
 --- List the live jobs.
----@return { id: integer, cmd: string, keep: boolean, show: boolean, is_running: boolean, has_errors: boolean }[]
+---@return CodeRunnerJobInfo[]
 function M.jobs()
     local list = {}
     for _, state in pairs(jobs) do
@@ -750,7 +848,8 @@ function M.jobs()
             id = state.id,
             cmd = state.cmd,
             keep = state.keep,
-            show = displayed(state),
+            show = state.show,
+            current = win_owner == state.id,
             is_running = state.is_running,
             has_errors = state.has_errors,
         })

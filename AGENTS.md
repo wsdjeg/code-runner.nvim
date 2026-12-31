@@ -213,6 +213,20 @@ without mutating the registered runner:
 | `get(ft)` | Get runner config for a filetype |
 | `select_file()` | Pick a file via dialog and run its filetype runner |
 | `status()` | Return running/done count string |
+| `stop(id?)` | Stop the job `id`, or all live jobs when `id` is omitted |
+| `jobs()` | List live jobs: `id`, `cmd`, `keep`, `show`, `current`, `is_running`, `has_errors` |
+| `focus(id)` | Bring a job with recorded output back to the runner window |
+
+### focus()
+
+`show = true` jobs record their output in `state.output` (capped at 10000 lines),
+so a job which ran without owning the window can be shown later. `focus(id)`
+takes the window over exactly like `open()` does:
+
+- the job owning the window is dropped when its `keep` is not true
+- the replaceable foreground job (`fg_jobid`) is dropped unless it is the focused one
+- the focused job becomes `win_owner`, and `fg_jobid` only when it is not kept
+- `show = false` jobs have no recorded output, `focus()` returns `false`
 
 ### Output Window
 
@@ -230,9 +244,11 @@ without mutating the registered runner:
 ```
 code-runner.nvim/
 ├── lua/code-runner/
-│   ├── init.lua                          # entry point: setup(), open(), close(), status(), etc.
+│   ├── init.lua                          # entry point: setup(), open(), close(), focus(), etc.
 │   ├── utils.lua                         # path utilities: unify_path(), trim()
 │   └── logger.lua                        # derived logger (info/debug/warn/error)
+├── lua/picker/sources/
+│   └── code-runner.lua                   # picker.nvim source: <Enter> focus, <C-d> stop
 ├── syntax/
 │   └── nvim-code-runner.vim              # syntax highlighting for runner output buffer
 ├── test/

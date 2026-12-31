@@ -34,6 +34,7 @@ Async Code Runner for Neovim
 - [Background Jobs](#background-jobs)
 - [open() Options](#open-options)
 - [APIs](#apis)
+- [Picker Source](#picker-source)
 - [Self-Promotion](#self-promotion)
 - [License](#license)
 
@@ -280,6 +281,10 @@ Default is `true`: the runner window shows the command and its output. A job
 started with `keep = false` always takes the window over, a job started with
 `keep = true` only displays when the window is free (see [keep](#keep)).
 
+A job started with `show = true` records its output, so `focus()` can bring it
+back to the runner window later - that is how a kept job which ran in the
+background is shown on demand.
+
 When `show = false` and the command can not be started, the error is reported
 with `vim.notify(..., vim.log.levels.ERROR)` instead of being written into the
 runner window.
@@ -334,8 +339,9 @@ local watch = code_runner.open('npm run watch', {
 - `open()` returns the job id, or `0` when nothing was started.
 - `stop(id)` stops one job, `stop()` stops all live jobs.
 - `status()` counts all live jobs, so concurrent background jobs are reflected.
-- `jobs()` lists the live jobs, `show` tells whether the job displays in the
-  runner window right now.
+- `jobs()` lists the live jobs, `show` tells whether the job records output and
+  `current` tells whether it owns the runner window right now.
+- `focus(id)` brings a job back to the runner window, see [picker source](#picker-source).
 
 Both options are per-call: they follow the same merged-spec rule as the other
 options, `open(spec, { keep = true })` does not modify the registered runner
@@ -366,10 +372,30 @@ of `spec` without mutating the registered runner. Returns the job id.
 - `open(spec?, opts?)`: open runner window and execute a runner spec (uses the filetype runner by default), returns the job id or `0`
 - `close()`: close code runner window, `keep = true` jobs keep running
 - `stop(id?)`: stop the job `id`, or all live jobs when `id` is omitted
-- `jobs()`: list live jobs, each with `id`, `cmd`, `keep`, `show`, `is_running`, `has_errors`
+- `jobs()`: list live jobs, each with `id`, `cmd`, `keep`, `show`, `current`, `is_running`, `has_errors`
 - `get(ft)`: get default runner for specific filetype
 - `select_file()`: pick a file via dialog and run its filetype runner
 - `status()`: return `' N running, M done'`, counting all live jobs
+- `focus(id)`: bring a job with recorded output back to the runner window, returns `true` when it is shown there
+
+## Picker Source
+
+A picker source for [picker.nvim](https://github.com/wsdjeg/picker.nvim) lists the
+live jobs:
+
+```
+:Picker code-runner
+```
+
+| key binding | description |
+|-------------|-------------|
+| `<Enter>` | show the job in the runner window, needs `keep = true` and `show = true` |
+| `<C-d>` | stop the job |
+
+`<Enter>` focuses the job: its recorded output is written back into the runner
+window. The window has a single owner, so when the job which owns it right now is
+not a kept job, that job is stopped - focusing replaces the foreground job the
+same way `open()` does.
 
 ## Self-Promotion
 

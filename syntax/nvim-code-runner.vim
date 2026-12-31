@@ -5,25 +5,26 @@ let b:current_syntax = 'nvim-code-runner'
 syntax case ignore
 syn match KeyBindings /\[Running\]/
 syn match KeyBindings /\[Compile\]/
+syn match KeyBindings /\[Error\]/
 syn match RunnerCmd /\(\[Running\]\ \)\@<=.*/
 syn match RunnerCmd /\(\[Compile\]\ \)\@<=.*/
-syn match DoneSucceeded /\[Done]\(\ exited\ with\ code=0, single=0\)\@=/
+syn match DoneSucceeded /\[Done]\(\ exited\ with\ code=0, signal=0\)\@=/
 syn match DoneSucceeded /\[Done]\(\ exited\ with\ code=0 in\)\@=/
 syn match DoneFailed /\[Done]\(\ exited\ with\ code=[^0]\)\@=/
-syn match DoneFailed /\[Done]\(\ exited\ with\ code=0, single=[^0]\)\@=/
+syn match DoneFailed /\[Done]\(\ exited\ with\ code=0, signal=[^0]\)\@=/
 syn match ExitCode /\(\[Done\]\ exited\ with \)\@<=code=0/
 syn match ExitCodeFailed /\(\[Done\]\ exited\ with \)\@<=code=[1-9]\d*/
-syn match SingleCode /single=0/
-syn match SingleCodeFailed /single=[^0]\d*/
+syn match SignalCode /signal=0/
+syn match SignalCodeFailed /signal=[^0]\d*/
 
 hi def link RunnerCmd Comment
 hi def link KeyBindings String
 hi def link DoneSucceeded String
 hi def link DoneFailed WarningMsg
 hi def link ExitCode MoreMsg
-hi def link SingleCode MoreMsg
+hi def link SignalCode MoreMsg
 hi def link ExitCodeFailed WarningMsg
-hi def link SingleCodeFailed WarningMsg
+hi def link SignalCodeFailed WarningMsg
 let s:shellcmd_colors =
       \ [
       \ '#6c6c6c', '#ff6666', '#66ff66', '#ffd30a',
@@ -100,3 +101,4 @@ function! s:highlight_shell_cmd() abort
 endfunction
 
 call s:highlight_shell_cmd()
+

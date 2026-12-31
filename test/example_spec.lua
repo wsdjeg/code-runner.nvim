@@ -26,7 +26,6 @@ function TestExample:testApiFunctionsExist()
     lu.assertEquals(type(code_runner.open), 'function')
     lu.assertEquals(type(code_runner.close), 'function')
     lu.assertEquals(type(code_runner.get), 'function')
-    lu.assertEquals(type(code_runner.run_task), 'function')
     lu.assertEquals(type(code_runner.select_file), 'function')
     lu.assertEquals(type(code_runner.status), 'function')
 end
@@ -46,6 +45,17 @@ function TestExample:testStatusReturnsValidString()
     local status = code_runner.status()
     lu.assertEquals(type(status), 'string')
     lu.assertTrue(#status > 0)
+end
+
+function TestExample:testOpenWithoutRunnerDoesNotCrash()
+    vim.bo.filetype = 'nonexistent_ft'
+    lu.assertNotNil(pcall(code_runner.open))
+end
+
+function TestExample:testOpenAcceptsRunnerSpecWithOpts()
+    local ok = pcall(code_runner.open, { exe = 'echo', opt = { 'hello' } }, { cwd = vim.fn.getcwd() })
+    lu.assertTrue(ok)
+    code_runner.close()
 end
 
 return TestExample

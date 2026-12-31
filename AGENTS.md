@@ -125,14 +125,18 @@ Run formatting before committing: `stylua lua/`.
 
 ## Project Overview
 
-`code-runner.nvim` is an async code runner for Neovim. It runs code via configurable per-filetype runners, displays output in a split window with custom syntax highlighting, and supports background tasks with problem matchers.
+`code-runner.nvim` is an async code runner for Neovim. It runs code via configurable per-filetype runners and displays output in a split window with custom syntax highlighting.
+
+Task management (background tasks, problem matchers, task -> runner conversion) lives in
+[`tasks.nvim`](https://github.com/wsdjeg/tasks.nvim). tasks.nvim converts a task into a
+runner spec and calls `open()`. code-runner.nvim itself only executes runner specs - it has
+no task concept.
 
 ### Dependencies
 
 | Dependency | Purpose |
 |------------|---------|
 | [`job.nvim`](https://github.com/wsdjeg/job.nvim) | Async job execution (`job.start`, `job.stop`, `job.send`) |
-| [`notify.nvim`](https://github.com/wsdjeg/notify.nvim) | Background task notifications |
 | `logger` (optional) | Derived logger via `require('logger').derive('code-runner')` |
 
 ### Installation
@@ -145,7 +149,6 @@ require("plug").add({
         "wsdjeg/code-runner.nvim",
         depends = {
             { "wsdjeg/job.nvim" },
-            { "wsdjeg/notify.nvim" },
         },
     },
 })
@@ -159,7 +162,7 @@ Via luarocks: `luarocks install code-runner.nvim`
 require("code-runner").setup({
     runners = {
         lua = { exe = "lua", opt = { "-" }, usestdin = true },
-        python = "python3 $file",
+        python = "python3 %s",
     },
     enter_win = false,
 })
@@ -167,29 +170,49 @@ require("code-runner").setup({
 
 ### Runner Types
 
-The `open()` function accepts three runner formats:
+The `open(spec, opts)` function accepts three runner formats for `spec`:
 
 1. **String** - `vim.fn.printf` format, `%s` is replaced with current file path
 2. **Table with exe/opt** - `{ exe = "lua", opt = { "-" }, usestdin = true }`
    - `exe`: string, table, or function (returns command)
    - `opt`: arguments appended to command
+   - `args`: arguments appended after the file path
    - `usestdin`: pipe buffer content as stdin instead of passing file path
    - `range`: `{ start, end }` line range for stdin (default `{ 1, '$' }`)
+   - `file`: source file path, overrides current buffer name (`false` = no file arg)
+   - `cwd`: working directory of the job
+   - `env`: extra environment variables
    - `transform`: function to transform output lines
    - `encoding`: output encoding override
-3. **Two-step table** - `{ compile_spec, run_target }` for compile-then-run workflows
+   - `on_stdout` / `on_stderr` / `on_exit`: extra callbacks (output is still printed)
+3. **Two-step table** - `{ compile_spec, run_spec }` for compile-then-run workflows
+   - `compile_spec.targetopt`: option preceding the temp target path (default `'-o'`, `false` to omit)
+   - `run_spec` may be omitted, then the compiled target is executed directly
+
+### open() options
+
+The second argument `opts` holds per-call overrides. It is merged on top of `spec`
+without mutating the registered runner:
+
+| Key | Description |
+|-----|-------------|
+| `file` | Source file path passed to the command (tasks.nvim uses this) |
+| `cwd` / `env` | Job process options |
+| `args` | Extra arguments appended after the file path |
+| `usestdin` / `range` | Stdin behaviour and line range |
+| `transform` / `encoding` | Output post-processing |
+| `on_stdout` / `on_stderr` / `on_exit` | Callbacks fired after output is printed |
 
 ### APIs
 
 | Function | Description |
 |----------|-------------|
-| `setup(opt)` | Setup runners and options |
-| `open(runner?, opts?)` | Open runner window and execute (uses filetype runner by default) |
+| `setup(opt)` | Setup runners and options (`enter_win`) |
+| `open(spec?, opts?)` | Open runner window and execute (uses filetype runner by default) |
 | `close()` | Close runner window |
 | `get(ft)` | Get runner config for a filetype |
-| `run_task(task)` | Run a task (supports background + problem matcher) |
-| `select_file()` | Pick a file via OS dialog and run its filetype runner |
-| `status()` | Return running/done task count string |
+| `select_file()` | Pick a file via dialog and run its filetype runner |
+| `status()` | Return running/done count string |
 
 ### Output Window
 
@@ -197,7 +220,8 @@ The `open()` function accepts three runner formats:
 - Filetype: `nvim-code-runner` (custom syntax in `syntax/nvim-code-runner.vim`)
 - Keymaps: `q` close, `i` input to stdin, `<C-c>` stop runner
 - Auto-scrolls to bottom on new output
-- Shows `[Running]`, `[Compile]`, `[Done]` markers with exit code and elapsed time
+- Output of a previous run is cleared when a new run starts
+- Shows `[Running]`, `[Compile]`, `[Done]`, `[Error]` markers with exit code and elapsed time
 
 ---
 
@@ -206,7 +230,7 @@ The `open()` function accepts three runner formats:
 ```
 code-runner.nvim/
 ├── lua/code-runner/
-│   ├── init.lua                          # entry point: setup(), open(), close(), run_task(), etc.
+│   ├── init.lua                          # entry point: setup(), open(), close(), status(), etc.
 │   ├── utils.lua                         # path utilities: unify_path(), trim()
 │   └── logger.lua                        # derived logger (info/debug/warn/error)
 ├── syntax/
@@ -293,7 +317,7 @@ CI runs on push to main/master and PRs, across Neovim nightly/stable, ubuntu/win
 Tests use `test/minimal_init.lua` which sets up `package.path` to include:
 1. `lua/?.lua` - Main plugin source code
 2. `test/?.lua` - Test modules
-3. `test/.deps/?.lua` - Test dependencies (luaunit, job mock, notify mock, logger mock)
+3. `test/.deps/?.lua` - Test dependencies (luaunit, job mock, logger mock)
 
 Dependencies are installed via `make install-deps` (or automatically before `make test`).
 
@@ -304,6 +328,6 @@ Dependencies are installed via `make install-deps` (or automatically before `mak
 | Workflow | Trigger | Purpose |
 |----------|---------|---------|
 | `test.yml` | Push to main/master, PR | Run test matrix (Neovim stable/nightly × ubuntu/windows/macos) |
-| `luarocks.yml` | Tag push / PR | Upload to luarocks.org (deps: `job.nvim`, `notify.nvim`) |
+| `luarocks.yml` | Tag push / PR | Upload to luarocks.org (deps: `job.nvim`) |
 | `release-please.yml` | Push to master | Auto-generate changelog and GitHub releases |
 

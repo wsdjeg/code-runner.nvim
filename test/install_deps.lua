@@ -68,31 +68,6 @@ else
     end
 end
 
--- Create notify mock
-local notify_path = deps_dir .. '/notify.lua'
-if file_exists(notify_path) then
-    print('notify mock already installed')
-else
-    print('Creating notify mock...')
-    local notify_content = [=[
--- Minimal mock for notify.nvim used in tests
-local M = {}
-function M.notify(msg, ...)
-    -- no-op: silently swallow notifications during tests
-end
-return M
-]=]
-    local f = io.open(notify_path, 'w')
-    if f then
-        f:write(notify_content)
-        f:close()
-        print('notify mock created at ' .. notify_path)
-    else
-        print('[ERROR] Failed to create notify mock')
-        os.exit(1)
-    end
-end
-
 -- Create logger mock
 local logger_path = deps_dir .. '/logger.lua'
 if file_exists(logger_path) then

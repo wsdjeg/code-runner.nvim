@@ -11,7 +11,7 @@ vim.opt.verbose = 1
 -- package.path:
 -- 1. lua/?.lua       - Main plugin source code
 -- 2. test/?.lua       - Test modules
--- 3. test/.deps/?.lua - Test dependencies (luaunit, job mock, notify mock, logger mock)
+-- 3. test/.deps/?.lua - Test dependencies (luaunit, job mock, logger mock)
 package.path = 'lua/?.lua;test/?.lua;test/.deps/?.lua;' .. package.path
 vim.opt.runtimepath:prepend('.')
 

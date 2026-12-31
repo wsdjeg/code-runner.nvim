@@ -20,7 +20,7 @@ local winid = -1
 ---@field real_id integer job.nvim job id
 ---@field cmd string command line of the job
 ---@field keep boolean not stopped by the next open()
----@field show boolean output is written to the runner window
+---@field show boolean this job wants its output in the runner window
 ---@field start_time any
 ---@field is_running boolean
 ---@field has_errors boolean
@@ -29,8 +29,10 @@ local winid = -1
 local jobs = {}
 ---@type table<integer, CodeRunnerJob> job.nvim id -> live job
 local real_jobs = {}
----@type integer logical id of the job which owns the runner window, 0 if none
+---@type integer logical id of the replaceable job (keep = false), 0 if none
 local fg_jobid = 0
+---@type integer logical id of the job which owns the runner window, 0 if none
+local win_owner = 0
 ---@type integer number of finished jobs
 local done_count = 0
 
@@ -73,6 +75,12 @@ local function win_valid()
     return winid ~= -1 and vim.api.nvim_win_is_valid(winid)
 end
 
+---@param state CodeRunnerJob
+---@return boolean true when the output of {state} goes to the runner window
+local function displayed(state)
+    return state.show and win_owner == state.id
+end
+
 local function update_statusline()
     if win_valid() then
         vim.cmd.redrawstatus({ bang = true })
@@ -89,6 +97,9 @@ local function discard_foreground()
     if not state then
         return
     end
+    if win_owner == state.id then
+        win_owner = 0
+    end
     jobs[state.id] = nil
     real_jobs[state.real_id] = nil
     if state.is_running then
@@ -97,9 +108,9 @@ local function discard_foreground()
     end
 end
 
---- Send SIGTERM to the job which owns the runner window.
-local function stop_foreground()
-    local state = jobs[fg_jobid]
+--- Send SIGTERM to the job which is shown in the runner window.
+local function stop_displayed()
+    local state = jobs[win_owner]
     if state and state.is_running then
         logger.debug('stop runner:' .. state.real_id)
         job.stop(state.real_id, 15)
@@ -116,6 +127,8 @@ local function delete_window()
     end
     winid = -1
     bufnr = -1
+    -- the window is gone, so no job owns it anymore
+    win_owner = 0
 end
 
 local function close_win()
@@ -124,7 +137,7 @@ local function close_win()
 end
 
 local function insert()
-    local state = jobs[fg_jobid]
+    local state = jobs[win_owner]
     vim.fn.inputsave()
     local input = vim.fn.input('input >')
     if vim.fn.empty(input) == 0 and state and state.is_running then
@@ -168,13 +181,14 @@ local function open_win()
     end
     vim.keymap.set('n', 'q', close_win, { buffer = bufnr })
     vim.keymap.set('n', 'i', insert, { buffer = bufnr })
-    vim.keymap.set('n', '<C-c>', stop_foreground, { buffer = bufnr })
+    vim.keymap.set('n', '<C-c>', stop_displayed, { buffer = bufnr })
     local augroup = vim.api.nvim_create_augroup('spacevim_runner', { clear = true })
     vim.api.nvim_create_autocmd('BufWipeout', {
         group = augroup,
         buffer = bufnr,
         callback = function()
             discard_foreground()
+            win_owner = 0
             bufnr = -1
             winid = -1
         end,
@@ -341,7 +355,7 @@ local function start_job(cmd, spec, after_exit, alias_id)
         real_id = 0,
         cmd = display_cmd(cmd, spec),
         keep = spec.keep == true,
-        show = spec.show == true and spec.keep ~= true,
+        show = spec.show == true,
         start_time = vim.fn.reltime(),
         is_running = true,
         has_errors = false,
@@ -361,7 +375,7 @@ local function start_job(cmd, spec, after_exit, alias_id)
             return
         end
         data = transform(spec, data)
-        if state.show then
+        if displayed(state) then
             write_lines(data)
             update_statusline()
         end
@@ -376,7 +390,7 @@ local function start_job(cmd, spec, after_exit, alias_id)
         end
         state.has_errors = true
         data = transform(spec, data)
-        if state.show then
+        if displayed(state) then
             write_lines(data)
             update_statusline()
         end
@@ -400,12 +414,15 @@ local function start_job(cmd, spec, after_exit, alias_id)
         end
         detach()
         done_count = done_count + 1
-        if fg_jobid == state.id then
-            fg_jobid = 0
-        end
-        if state.show then
+        if displayed(state) then
             write_done(state, code, signal)
             update_statusline()
+        end
+        if win_owner == state.id then
+            win_owner = 0
+        end
+        if fg_jobid == state.id then
+            fg_jobid = 0
         end
         if vim.is_callable(spec.on_exit) then
             pcall(spec.on_exit, code, signal)
@@ -436,6 +453,9 @@ local function start_job(cmd, spec, after_exit, alias_id)
     real_jobs[real_id] = state
     if not state.keep then
         fg_jobid = state.id
+    end
+    if state.show then
+        win_owner = state.id
     end
     if spec.usestdin then
         send_stdin(real_id, spec)
@@ -612,9 +632,13 @@ end
 --- `range`, `transform`, `encoding`, `on_stdout`, `on_stderr`, `on_exit`,
 --- `keep`, `show`.
 ---
---- `keep = true` keeps the job alive when the next `open()` is called, and its
---- output is never written to the runner window. `show = false` runs the job
---- without opening the runner window. Both default to `false` and `true`.
+--- `keep = true` keeps the job alive when the next `open()` is called, `show =
+--- false` runs the job without writing to the runner window. `keep` defaults to
+--- `false` and `show` to `true`.
+---
+--- The runner window has a single owner: a job started with `keep = true` only
+--- displays when it is the current job, which means no other live job owns the
+--- window. A job started with `keep = false` always takes the window over.
 ---
 ---@param spec? string|table
 ---@param opts? table
@@ -651,16 +675,26 @@ function M.open(spec, opts)
     if show == nil then
         show = true
     end
-    -- a kept job never owns the runner window, so it cannot display output
-    show = show == true and not keep
+    show = show == true
 
     if not keep then
+        -- only the replaceable job is stopped, kept jobs stay alive
         discard_foreground()
         if show then
             reset_output()
             open_win()
         else
             delete_window()
+        end
+    else
+        -- a kept job never takes over the window of another job, it only
+        -- displays when it is the current job
+        if win_owner ~= 0 then
+            show = false
+        end
+        if show then
+            reset_output()
+            open_win()
         end
     end
 
@@ -716,7 +750,7 @@ function M.jobs()
             id = state.id,
             cmd = state.cmd,
             keep = state.keep,
-            show = state.show,
+            show = displayed(state),
             is_running = state.is_running,
             has_errors = state.has_errors,
         })

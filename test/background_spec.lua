@@ -80,6 +80,28 @@ function TestBackground:testKeepJobOutputNotWrittenIntoWindow()
     lu.assertNotStrContains(text, 'bg-marker')
 end
 
+--- A kept job becomes the current job when no other job owns the window.
+function TestBackground:testKeptJobDisplaysWhenWindowIsFree()
+    code_runner.close()
+    local id = code_runner.open('echo kept-marker', { file = false, keep = true })
+    lu.assertTrue(id > 0)
+    local buf = runner_bufnr()
+    lu.assertNotNil(buf)
+    vim.wait(500, function()
+        return false
+    end)
+    local text = table.concat(vim.api.nvim_buf_get_lines(buf, 0, -1, false), '\n')
+    lu.assertStrContains(text, 'kept-marker')
+end
+
+function TestBackground:testKeepShowFalseDoesNotOpenWindow()
+    code_runner.close()
+    local id = code_runner.open('sleep 5', { file = false, keep = true, show = false })
+    lu.assertTrue(id > 0)
+    lu.assertEquals(runner_bufnr(), nil)
+    lu.assertTrue(is_live(id))
+end
+
 function TestBackground:testShowFalseDoesNotOpenWindow()
     code_runner.close()
     local wins = #vim.api.nvim_list_wins()
@@ -163,6 +185,7 @@ function TestBackground:testStopAllJobs()
 end
 
 function TestBackground:testJobsListsJobInfo()
+    -- the kept job is the current job, so it owns the runner window
     local id = code_runner.open({ exe = 'sleep', opt = { '5' } }, {
         file = false,
         keep = true,
@@ -171,7 +194,7 @@ function TestBackground:testJobsListsJobInfo()
     lu.assertEquals(#list, 1)
     lu.assertEquals(list[1].id, id)
     lu.assertEquals(list[1].keep, true)
-    lu.assertEquals(list[1].show, false)
+    lu.assertEquals(list[1].show, true)
     lu.assertEquals(list[1].is_running, true)
     lu.assertStrContains(list[1].cmd, 'sleep 5')
 end

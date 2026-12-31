@@ -227,12 +227,10 @@ encoding of the job output, e.g. `'utf-8'`. It is passed to `job.start` as
 
 ### callbacks
 
-`on_stdout`, `on_stderr` and `on_exit` are called after the output has been
-printed to the runner window. They receive the output lines (`on_stdout`,
-`on_stderr`) or `code` and `signal` (`on_exit`).
-
-They are called for every job, including jobs started with `keep = true` or
-`show = false`, where nothing is printed into the runner window.
+`on_stdout`, `on_stderr` and `on_exit` are called for every job. They receive
+the output lines (`on_stdout`, `on_stderr`) or `code` and `signal` (`on_exit`).
+When the job owns the runner window the callbacks run after the output has been
+printed there, jobs which do not display call them without printing anything.
 
 ```lua
 require('code-runner').open({
@@ -249,10 +247,14 @@ require('code-runner').open({
 ### keep
 
 `keep = true` marks the job as persistent: it is **not** stopped by the next
-`open()` and its output is never written into the runner window, so it can not
-take over the window of another runner. Several kept jobs can run at the same
-time as a normal runner, each with its own output handling, exit handling and
-elapsed time.
+`open()`, so several kept jobs can run at the same time as a normal runner,
+each with its own output handling, exit handling and elapsed time.
+
+`keep` only controls the lifetime of the job, it says nothing about output -
+that is [show](#show). The runner window has a single owner, and a kept job owns
+it only when it is the current job, which means no other live job owns the
+window. When another job already owns the window, the kept job runs silently in
+the background.
 
 Default is `false`, a new `open()` replaces the previous job.
 
@@ -269,19 +271,18 @@ Jobs started with `keep = true` are also left running by `close()`.
 
 ### show
 
-`show = false` runs the job without opening the runner window: no window is
-created, no buffer is written, focus is not stolen. The job still runs
-normally - `on_stdout`, `on_stderr` and `on_exit` are called and the job is
-counted by `status()`.
+`show = false` runs the job without writing to the runner window: no window is
+created, no buffer is written, focus is not stolen. The job still runs normally
+- `on_stdout`, `on_stderr` and `on_exit` are called and the job is counted by
+`status()`.
 
-Default is `true`: the runner window is opened and shows the command and its
-output.
+Default is `true`: the runner window shows the command and its output. A job
+started with `keep = false` always takes the window over, a job started with
+`keep = true` only displays when the window is free (see [keep](#keep)).
 
 When `show = false` and the command can not be started, the error is reported
 with `vim.notify(..., vim.log.levels.ERROR)` instead of being written into the
 runner window.
-
-`keep = true` implies no output window, so `show` has no effect for kept jobs.
 
 ## Two-step Runners
 
@@ -333,7 +334,8 @@ local watch = code_runner.open('npm run watch', {
 - `open()` returns the job id, or `0` when nothing was started.
 - `stop(id)` stops one job, `stop()` stops all live jobs.
 - `status()` counts all live jobs, so concurrent background jobs are reflected.
-- `jobs()` lists the live jobs.
+- `jobs()` lists the live jobs, `show` tells whether the job displays in the
+  runner window right now.
 
 Both options are per-call: they follow the same merged-spec rule as the other
 options, `open(spec, { keep = true })` does not modify the registered runner
@@ -356,7 +358,7 @@ of `spec` without mutating the registered runner. Returns the job id.
 | `encoding` | output encoding |
 | `on_stdout` / `on_stderr` / `on_exit` | extra callbacks |
 | `keep` | keep the job when the next `open()` is called (default `false`) |
-| `show` | show the runner window for this job (default `true`) |
+| `show` | write the output to the runner window (default `true`) |
 
 ## APIs
 

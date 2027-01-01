@@ -1,6 +1,7 @@
 -- test/background_spec.lua
 local lu = require('luaunit')
 local code_runner = require('code-runner')
+local helpers = require('helpers')
 
 TestBackground = {}
 
@@ -44,7 +45,7 @@ local function is_live(id)
 end
 
 function TestBackground:testOpenReturnsJobId()
-    local id = code_runner.open('sleep 5', { file = false })
+    local id = code_runner.open(helpers.alive_shell(), { file = false })
     lu.assertEquals(type(id), 'number')
     lu.assertTrue(id > 0)
 end
@@ -54,14 +55,14 @@ function TestBackground:testOpenReturnsZeroOnInvalidRunner()
 end
 
 function TestBackground:testKeepJobSurvivesNextOpen()
-    local id = code_runner.open('sleep 5', { file = false, keep = true, show = false })
+    local id = code_runner.open(helpers.alive_shell(), { file = false, keep = true, show = false })
     lu.assertTrue(id > 0)
     code_runner.open('echo hello', { file = false })
     lu.assertTrue(is_live(id))
 end
 
 function TestBackground:testNonKeepJobIsReplacedByNextOpen()
-    local id = code_runner.open('sleep 5', { file = false })
+    local id = code_runner.open(helpers.alive_shell(), { file = false })
     lu.assertTrue(id > 0)
     code_runner.open('echo hello', { file = false })
     lu.assertFalse(is_live(id))
@@ -96,7 +97,10 @@ end
 
 function TestBackground:testKeepShowFalseDoesNotOpenWindow()
     code_runner.close()
-    local id = code_runner.open('sleep 5', { file = false, keep = true, show = false })
+    local id = code_runner.open(
+        helpers.alive_shell(),
+        { file = false, keep = true, show = false }
+    )
     lu.assertTrue(id > 0)
     lu.assertEquals(runner_bufnr(), nil)
     lu.assertTrue(is_live(id))
@@ -105,7 +109,7 @@ end
 function TestBackground:testShowFalseDoesNotOpenWindow()
     code_runner.close()
     local wins = #vim.api.nvim_list_wins()
-    local id = code_runner.open('sleep 5', { file = false, show = false })
+    local id = code_runner.open(helpers.alive_shell(), { file = false, show = false })
     lu.assertTrue(id > 0)
     lu.assertEquals(#vim.api.nvim_list_wins(), wins)
     lu.assertNil(runner_bufnr())
@@ -157,16 +161,16 @@ function TestBackground:testCallbacksReceiveLinesTable()
 end
 
 function TestBackground:testStatusCountsConcurrentJobs()
-    local id1 = code_runner.open('sleep 5', { file = false, keep = true })
-    local id2 = code_runner.open('sleep 5', { file = false, keep = true })
+    local id1 = code_runner.open(helpers.alive_shell(), { file = false, keep = true })
+    local id2 = code_runner.open(helpers.alive_shell(), { file = false, keep = true })
     lu.assertTrue(id1 > 0)
     lu.assertTrue(id2 > 0)
     lu.assertStrContains(code_runner.status(), '2 running')
 end
 
 function TestBackground:testStopSingleJob()
-    local id1 = code_runner.open('sleep 5', { file = false, keep = true })
-    local id2 = code_runner.open('sleep 5', { file = false, keep = true })
+    local id1 = code_runner.open(helpers.alive_shell(), { file = false, keep = true })
+    local id2 = code_runner.open(helpers.alive_shell(), { file = false, keep = true })
     code_runner.stop(id1)
     lu.assertTrue(vim.wait(3000, function()
         return not is_live(id1)
@@ -175,8 +179,8 @@ function TestBackground:testStopSingleJob()
 end
 
 function TestBackground:testStopAllJobs()
-    code_runner.open('sleep 5', { file = false, keep = true })
-    code_runner.open('sleep 5', { file = false, keep = true })
+    code_runner.open(helpers.alive_shell(), { file = false, keep = true })
+    code_runner.open(helpers.alive_shell(), { file = false, keep = true })
     code_runner.stop()
     lu.assertTrue(vim.wait(3000, function()
         return #code_runner.jobs() == 0
@@ -186,7 +190,7 @@ end
 
 function TestBackground:testJobsListsJobInfo()
     -- the kept job is the current job, so it owns the runner window
-    local id = code_runner.open({ exe = 'sleep', opt = { '5' } }, {
+    local id = code_runner.open(helpers.alive_spec(), {
         file = false,
         keep = true,
     })
@@ -196,11 +200,11 @@ function TestBackground:testJobsListsJobInfo()
     lu.assertEquals(list[1].keep, true)
     lu.assertEquals(list[1].show, true)
     lu.assertEquals(list[1].is_running, true)
-    lu.assertStrContains(list[1].cmd, 'sleep 5')
+    lu.assertStrContains(list[1].cmd, helpers.alive_cmdline())
 end
 
 function TestBackground:testKeptJobNotStoppedByClose()
-    local id = code_runner.open('sleep 5', { file = false, keep = true })
+    local id = code_runner.open(helpers.alive_shell(), { file = false, keep = true })
     code_runner.close()
     lu.assertTrue(is_live(id))
 end
@@ -213,23 +217,19 @@ function TestBackground:testOptionsDoNotPolluteRegistry()
 end
 
 function TestBackground:testRunnerSpecKeepOption()
-    local id = code_runner.open({
-        exe = 'sleep',
-        opt = { '5' },
-        keep = true,
-        show = false,
-    }, { file = false })
+    local spec = helpers.alive_spec()
+    spec.keep = true
+    spec.show = false
+    local id = code_runner.open(spec, { file = false })
     lu.assertTrue(id > 0)
     code_runner.open('echo next', { file = false })
     lu.assertTrue(is_live(id))
 end
 
 function TestBackground:testOptsOverrideRunnerSpec()
-    local id = code_runner.open({
-        exe = 'sleep',
-        opt = { '5' },
-        keep = false,
-    }, { file = false, keep = true, show = false })
+    local spec = helpers.alive_spec()
+    spec.keep = false
+    local id = code_runner.open(spec, { file = false, keep = true, show = false })
     lu.assertTrue(id > 0)
     code_runner.open('echo next', { file = false })
     lu.assertTrue(is_live(id))

@@ -1,6 +1,7 @@
 -- test/focus_spec.lua
 local lu = require('luaunit')
 local code_runner = require('code-runner')
+local helpers = require('helpers')
 
 TestFocus = {}
 
@@ -72,9 +73,9 @@ end
 
 function TestFocus:testJobOutputIsRecordedWhileHidden()
     -- the foreground job stays alive, so it keeps owning the window
-    local fg = code_runner.open('echo fg-marker; sleep 5', { file = false })
+    local fg = code_runner.open(helpers.alive_shell('fg-marker'), { file = false })
     wait_for_text('fg-marker')
-    local kept = code_runner.open('echo bg-marker; sleep 5', {
+    local kept = code_runner.open(helpers.alive_shell('bg-marker'), {
         file = false,
         keep = true,
         show = true,
@@ -95,23 +96,23 @@ function TestFocus:testJobOutputIsRecordedWhileHidden()
 end
 
 function TestFocus:testFocusKeepsJobRunning()
-    local kept = code_runner.open('sleep 5', { file = false, keep = true })
+    local kept = code_runner.open(helpers.alive_shell(), { file = false, keep = true })
     lu.assertTrue(kept > 0)
-    code_runner.open('echo other; sleep 5', { file = false })
+    code_runner.open(helpers.alive_shell('other'), { file = false })
     lu.assertTrue(code_runner.focus(kept))
     lu.assertTrue(is_live(kept))
-    lu.assertStrContains(runner_text(), '[Running] sleep 5')
+    lu.assertStrContains(runner_text(), '[Running] ' .. helpers.alive_shell())
 end
 
 --- Focusing a kept job takes the window over, the kept job which owned it
 --- keeps running.
 function TestFocus:testFocusBetweenTwoKeptJobs()
-    local first = code_runner.open('echo first-marker; sleep 5', {
+    local first = code_runner.open(helpers.alive_shell('first-marker'), {
         file = false,
         keep = true,
     })
     wait_for_text('first-marker')
-    local second = code_runner.open('echo second-marker; sleep 5', {
+    local second = code_runner.open(helpers.alive_shell('second-marker'), {
         file = false,
         keep = true,
     })
@@ -130,10 +131,10 @@ function TestFocus:testFocusBetweenTwoKeptJobs()
 end
 
 function TestFocus:testFocusStopsNonKeptForegroundJob()
-    local fg = code_runner.open('sleep 5', { file = false })
+    local fg = code_runner.open(helpers.alive_shell(), { file = false })
     lu.assertTrue(fg > 0)
     lu.assertTrue(is_current(fg))
-    local kept = code_runner.open('sleep 5', {
+    local kept = code_runner.open(helpers.alive_shell(), {
         file = false,
         keep = true,
         show = true,
@@ -148,12 +149,12 @@ function TestFocus:testFocusStopsNonKeptForegroundJob()
 end
 
 function TestFocus:testFocusOnCurrentJobIsNoop()
-    local id = code_runner.open('sleep 5', { file = false })
+    local id = code_runner.open(helpers.alive_shell(), { file = false })
     lu.assertTrue(is_current(id))
     lu.assertTrue(code_runner.focus(id))
     lu.assertTrue(is_live(id))
     lu.assertTrue(is_current(id))
-    lu.assertStrContains(runner_text(), '[Running] sleep 5')
+    lu.assertStrContains(runner_text(), '[Running] ' .. helpers.alive_shell())
 end
 
 function TestFocus:testFocusUnknownJobReturnsFalse()
@@ -161,7 +162,7 @@ function TestFocus:testFocusUnknownJobReturnsFalse()
 end
 
 function TestFocus:testFocusJobWithoutShowReturnsFalse()
-    local id = code_runner.open('sleep 5', {
+    local id = code_runner.open(helpers.alive_shell(), {
         file = false,
         keep = true,
         show = false,
@@ -173,18 +174,18 @@ end
 
 --- A focused kept job is still kept: the next open() does not stop it.
 function TestFocus:testFocusedKeptJobSurvivesNextOpen()
-    local fg = code_runner.open('sleep 5', { file = false })
-    local kept = code_runner.open('sleep 5', { file = false, keep = true })
+    local fg = code_runner.open(helpers.alive_shell(), { file = false })
+    local kept = code_runner.open(helpers.alive_shell(), { file = false, keep = true })
     lu.assertTrue(code_runner.focus(kept))
     lu.assertTrue(vim.wait(3000, function()
         return not is_live(fg)
     end))
-    code_runner.open('echo next; sleep 5', { file = false })
+    code_runner.open(helpers.alive_shell('next'), { file = false })
     lu.assertTrue(is_live(kept))
 end
 
 function TestFocus:testFocusOpensWindowAfterClose()
-    local id = code_runner.open('echo after-close; sleep 5', {
+    local id = code_runner.open(helpers.alive_shell('after-close'), {
         file = false,
         keep = true,
     })
@@ -197,12 +198,12 @@ function TestFocus:testFocusOpensWindowAfterClose()
 end
 
 function TestFocus:testJobsReportsCurrentField()
-    local fg = code_runner.open('sleep 5', { file = false })
+    local fg = code_runner.open(helpers.alive_shell(), { file = false })
     local list = code_runner.jobs()
     lu.assertEquals(#list, 1)
     lu.assertEquals(list[1].id, fg)
     lu.assertEquals(list[1].current, true)
-    local kept = code_runner.open('sleep 5', { file = false, keep = true })
+    local kept = code_runner.open(helpers.alive_shell(), { file = false, keep = true })
     local found = false
     for _, j in ipairs(code_runner.jobs()) do
         if j.id == kept then

@@ -1,6 +1,7 @@
 -- test/picker_spec.lua
 local lu = require('luaunit')
 local code_runner = require('code-runner')
+local helpers = require('helpers')
 local source = require('picker.sources.code-runner')
 
 TestPickerSource = {}
@@ -55,8 +56,8 @@ local function entry_of(id)
 end
 
 function TestPickerSource:testGetListsEveryLiveJob()
-    local id1 = code_runner.open('sleep 5', { file = false })
-    local id2 = code_runner.open('sleep 5', { file = false, keep = true })
+    local id1 = code_runner.open(helpers.alive_shell(), { file = false })
+    local id2 = code_runner.open(helpers.alive_shell(), { file = false, keep = true })
     local items = source.get()
     lu.assertEquals(#items, 2)
     lu.assertNotNil(entry_of(id1))
@@ -64,18 +65,18 @@ function TestPickerSource:testGetListsEveryLiveJob()
 end
 
 function TestPickerSource:testItemFormatAndValue()
-    local id = code_runner.open('sleep 5', { file = false })
+    local id = code_runner.open(helpers.alive_shell(), { file = false })
     local item = entry_of(id)
     lu.assertNotNil(item)
     lu.assertStrContains(item.str, 'running')
-    lu.assertStrContains(item.str, 'sleep 5')
+    lu.assertStrContains(item.str, helpers.alive_shell())
     lu.assertEquals(item.value.id, id)
     lu.assertEquals(item.value.keep, false)
 end
 
 function TestPickerSource:testCurrentJobIsMarked()
-    local fg = code_runner.open('sleep 5', { file = false })
-    local kept = code_runner.open('sleep 5', { file = false, keep = true })
+    local fg = code_runner.open(helpers.alive_shell(), { file = false })
+    local kept = code_runner.open(helpers.alive_shell(), { file = false, keep = true })
     local fg_item = entry_of(fg)
     local kept_item = entry_of(kept)
     lu.assertTrue(fg_item.str:match('^%*') ~= nil)
@@ -86,8 +87,8 @@ end
 
 --- Enter on a kept job with recorded output brings it to the runner window.
 function TestPickerSource:testDefaultActionFocusesKeptJob()
-    local fg = code_runner.open('sleep 5', { file = false })
-    local kept = code_runner.open('echo picked-marker; sleep 5', {
+    local fg = code_runner.open(helpers.alive_shell(), { file = false })
+    local kept = code_runner.open(helpers.alive_shell('picked-marker'), {
         file = false,
         keep = true,
     })
@@ -109,7 +110,7 @@ end
 
 --- A job without show = true has no recorded output, Enter must not show it.
 function TestPickerSource:testDefaultActionRejectsJobWithoutShow()
-    local id = code_runner.open('sleep 5', {
+    local id = code_runner.open(helpers.alive_shell(), {
         file = false,
         keep = true,
         show = false,
@@ -122,7 +123,7 @@ function TestPickerSource:testDefaultActionRejectsJobWithoutShow()
 end
 
 function TestPickerSource:testCtrlDStopsJob()
-    local id = code_runner.open('sleep 5', { file = false, keep = true })
+    local id = code_runner.open(helpers.alive_shell(), { file = false, keep = true })
     local item = entry_of(id)
     source.actions()['<C-d>'](item)
     lu.assertTrue(vim.wait(3000, function()

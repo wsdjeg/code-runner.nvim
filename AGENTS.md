@@ -282,6 +282,7 @@ code-runner.nvim/
 │   ├── minimal_init.lua                  # headless test config
 │   ├── run.lua                           # luaunit test runner
 │   ├── install_deps.lua                  # cross-platform dependency installer
+│   ├── helpers.lua                       # cross-platform job helpers for specs
 │   ├── *_spec.lua                        # test files
 │   └── .deps/                            # downloaded deps (gitignored)
 ├── .github/workflows/
@@ -354,6 +355,28 @@ return TestExample
 ```
 
 CI runs on push to main/master and PRs, across Neovim nightly/stable, ubuntu/windows/macos.
+
+### Cross-platform tests
+
+CI runs on **windows** too, where `job.start(cmd)` hands a string command to `cmd.exe`.
+POSIX shell syntax silently breaks there:
+
+| Broken on Windows | Why | Use instead |
+|-------------------|-----|-------------|
+| `sleep 5` | cmd.exe has no `sleep` | `helpers.alive_shell()` / `helpers.alive_spec()` |
+| `echo x; sleep 5` | `;` is not a cmd.exe separator | `helpers.alive_shell('x')` |
+| `ping -n 6 127.0.0.1` on POSIX | not the same syntax | `helpers.alive_spec()` |
+
+`test/helpers.lua` provides the cross-platform forms:
+
+- `helpers.alive_shell(marker?)` - shell string which prints `marker` (optional) and then
+  stays alive for about 5 seconds
+- `helpers.alive_spec()` - runner spec table which stays alive for about 5 seconds
+- `helpers.alive_cmdline()` - the command line displayed for `helpers.alive_spec()`
+
+**Never** hardcode `sleep` or `;` in a spec. A job which exits immediately makes the
+`is_live()` assertions fail - the exit callback runs as soon as `vim.wait()` pumps the
+event loop, and that only shows up on Windows.
 
 ### Test configuration
 

@@ -168,6 +168,12 @@ require("code-runner").setup({
 })
 ```
 
+`setup(opt)` accepts:
+
+- `runners`: runner specs keyed by filetype (string, runner spec table, two-step table)
+- `enter_win`: move the cursor into the runner window when it opens, default `false`
+  (`enter` is accepted as an alias)
+
 ### Runner Types
 
 The `open(spec, opts)` function accepts three runner formats for `spec`:
@@ -185,6 +191,8 @@ The `open(spec, opts)` function accepts three runner formats for `spec`:
    - `transform`: function to transform output lines
    - `encoding`: output encoding override
    - `on_stdout` / `on_stderr` / `on_exit`: extra callbacks (output is still printed)
+   - `keep`: job is not stopped by the next `open()` (default `false`)
+   - `show`: write the output to the runner window (default `true`)
 3. **Two-step table** - `{ compile_spec, run_spec }` for compile-then-run workflows
    - `compile_spec.targetopt`: option preceding the temp target path (default `'-o'`, `false` to omit)
    - `run_spec` may be omitted, then the compiled target is executed directly
@@ -202,20 +210,33 @@ without mutating the registered runner:
 | `usestdin` / `range` | Stdin behaviour and line range |
 | `transform` / `encoding` | Output post-processing |
 | `on_stdout` / `on_stderr` / `on_exit` | Callbacks fired after output is printed |
+| `keep` | Keep the job alive when the next `open()` is called (default `false`) |
+| `show` | Write the output to the runner window (default `true`) |
+
+### Window ownership
+
+The runner window has a single owner (`win_owner`), the job whose output is
+written there right now - `jobs()` reports it as `current = true`.
+
+- a job started with `keep = false` always takes the window over
+- a job started with `keep = true` only displays when no other job owns the window
+- `open()` with `keep = false` first drops the replaceable foreground job (`fg_jobid`)
+- the output of every `show = true` job is recorded (`state.output`, capped at 10000 lines)
+- `show = false` jobs record nothing and never touch the window
 
 ### APIs
 
 | Function | Description |
 |----------|-------------|
-| `setup(opt)` | Setup runners and options (`enter_win`) |
-| `open(spec?, opts?)` | Open runner window and execute (uses filetype runner by default) |
-| `close()` | Close runner window |
-| `get(ft)` | Get runner config for a filetype |
+| `setup(opt)` | Setup runners and options (`runners`, `enter_win`) |
+| `open(spec?, opts?)` | Open runner window and execute (uses filetype runner by default), returns the job id or `0` |
+| `close()` | Close runner window, `keep = true` jobs keep running |
+| `get(ft)` | Get runner config for a filetype, `''` when nothing is configured |
 | `select_file()` | Pick a file via dialog and run its filetype runner |
-| `status()` | Return running/done count string |
+| `status()` | Return `' N running, M done'`, counting all live jobs |
 | `stop(id?)` | Stop the job `id`, or all live jobs when `id` is omitted |
 | `jobs()` | List live jobs: `id`, `cmd`, `keep`, `show`, `current`, `is_running`, `has_errors` |
-| `focus(id)` | Bring a job with recorded output back to the runner window |
+| `focus(id)` | Bring a job with recorded output back to the runner window, returns `true` when shown |
 
 ### focus()
 
@@ -232,10 +253,16 @@ takes the window over exactly like `open()` does:
 
 - Split below current window (30% height)
 - Filetype: `nvim-code-runner` (custom syntax in `syntax/nvim-code-runner.vim`)
-- Keymaps: `q` close, `i` input to stdin, `<C-c>` stop runner
+- Buffer options: `buftype=nofile`, `bufhidden=wipe`, `swapfile=false`, `buflisted=false`,
+  `modifiable=false`
+- Window options: `list=false`, `wrap=false`, `cursorline=true`, `spell=false`,
+  `number=false`, `relativenumber=false`, `winfixheight=true`
+- Keymaps: `q` close the window and stop the replaceable job, `i` send one input line to
+  the stdin of the job owning the window, `<C-c>` stop the job owning the window
 - Auto-scrolls to bottom on new output
 - Output of a previous run is cleared when a new run starts
-- Shows `[Running]`, `[Compile]`, `[Done]`, `[Error]` markers with exit code and elapsed time
+- Shows `[Running] <cmd>`, `[Compile] <cmd>`, `[Done] exited with code=..., signal=... in
+  <elapsed> seconds`, `[Error] <message>` markers
 
 ---
 

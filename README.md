@@ -35,6 +35,7 @@ Async Code Runner for Neovim
 - [open() Options](#open-options)
 - [APIs](#apis)
 - [Picker Source](#picker-source)
+- [Output Window](#output-window)
 - [Self-Promotion](#self-promotion)
 - [License](#license)
 
@@ -72,6 +73,11 @@ require("code-runner").setup({
 	enter_win = false,
 })
 ```
+
+| option | description |
+|--------|-------------|
+| `runners` | runner specs keyed by filetype, a runner is a string, a runner spec table or a two-step table |
+| `enter_win` | move the cursor into the runner window when it opens, default is `false` (`enter` is accepted as an alias) |
 
 ## Usage
 
@@ -187,7 +193,7 @@ current buffer name is used. Set it to `false` to pass no file path at all
 (useful for runners that read stdin only).
 
 ```lua
-require('code-runner').open({ lua = { exe = 'lua', opt = { '-' }, usestdin = true } }, {
+require('code-runner').open({ exe = 'lua', opt = { '-' }, usestdin = true }, {
 	file = '/path/to/script.lua',
 })
 ```
@@ -373,7 +379,7 @@ of `spec` without mutating the registered runner. Returns the job id.
 - `close()`: close code runner window, `keep = true` jobs keep running
 - `stop(id?)`: stop the job `id`, or all live jobs when `id` is omitted
 - `jobs()`: list live jobs, each with `id`, `cmd`, `keep`, `show`, `current`, `is_running`, `has_errors`
-- `get(ft)`: get default runner for specific filetype
+- `get(ft)`: get default runner for specific filetype, returns `''` when no runner is configured
 - `select_file()`: pick a file via dialog and run its filetype runner
 - `status()`: return `' N running, M done'`, counting all live jobs
 - `focus(id)`: bring a job with recorded output back to the runner window, returns `true` when it is shown there
@@ -396,6 +402,25 @@ live jobs:
 window. The window has a single owner, so when the job which owns it right now is
 not a kept job, that job is stopped - focusing replaces the foreground job the
 same way `open()` does.
+
+## Output Window
+
+- the runner window is a split below the current window, 30% of the editor height
+- buffer filetype is `nvim-code-runner`, syntax highlighting lives in
+  `syntax/nvim-code-runner.vim`
+- the window has a single owner: the job whose output is written there right now,
+  `jobs()` reports it as `current = true`
+- the buffer is `modifiable = false` and the cursor follows new output
+- the output of a previous run is cleared when a new run starts
+- the command line is shown as `[Running] cmd` or `[Compile] cmd`, the end of a
+  job as `[Done] exited with code=0, signal=0 in 0.01 seconds`, a job which can
+  not be started as `[Error] message`
+
+| key binding | description |
+|-------------|-------------|
+| `q` | close the window, the replaceable job is stopped, `keep = true` jobs keep running |
+| `i` | send one line of input to stdin of the job which owns the window |
+| `<C-c>` | stop the job which owns the window |
 
 ## Self-Promotion
 

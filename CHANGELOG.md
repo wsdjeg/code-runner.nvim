@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.0.1](https://github.com/wsdjeg/code-runner.nvim/compare/v2.0.0...v2.0.1) (2027-01-02)
+
+
+### Documentation
+
+* fix two-step runner example in README ([657cf6b](https://github.com/wsdjeg/code-runner.nvim/commit/657cf6b22e056119f80c1b8afce6e4ce6baf9516))
+
 ## [2.0.0](https://github.com/wsdjeg/code-runner.nvim/compare/v1.1.0...v2.0.0) (2027-01-02)
 
 

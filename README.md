@@ -406,8 +406,8 @@ same way `open()` does.
 ## Output Window
 
 - the runner window is a split below the current window, 30% of the editor height
-- buffer filetype is `nvim-code-runner`, syntax highlighting lives in
-  `syntax/nvim-code-runner.vim`
+- buffer filetype is `nvim-code-runner`, syntax highlighting is installed from
+  `lua/code-runner/syntax.lua`
 - the window has a single owner: the job whose output is written there right now,
   `jobs()` reports it as `current = true`
 - the buffer is `modifiable = false` and the cursor follows new output

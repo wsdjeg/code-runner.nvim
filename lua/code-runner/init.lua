@@ -5,6 +5,7 @@ local runners = {}
 
 local logger = require('code-runner.logger')
 local job = require('job')
+local syntax = require('code-runner.syntax')
 local util = require('code-runner.utils')
 
 ---@type boolean
@@ -196,6 +197,8 @@ local function open_win()
     }) do
         vim.api.nvim_set_option_value(k, v, { win = winid })
     end
+    -- the highlighting is installed from lua, `syntax/nvim-code-runner.vim` is gone
+    syntax.setup(bufnr)
     vim.keymap.set('n', 'q', close_win, { buffer = bufnr })
     vim.keymap.set('n', 'i', insert, { buffer = bufnr })
     vim.keymap.set('n', '<C-c>', stop_displayed, { buffer = bufnr })

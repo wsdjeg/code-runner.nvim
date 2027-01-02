@@ -252,7 +252,7 @@ takes the window over exactly like `open()` does:
 ### Output Window
 
 - Split below current window (30% height)
-- Filetype: `nvim-code-runner` (custom syntax in `syntax/nvim-code-runner.vim`)
+- Filetype: `nvim-code-runner` (syntax highlighting installed from `lua/code-runner/syntax.lua`)
 - Buffer options: `buftype=nofile`, `bufhidden=wipe`, `swapfile=false`, `buflisted=false`,
   `modifiable=false`
 - Window options: `list=false`, `wrap=false`, `cursorline=true`, `spell=false`,
@@ -272,12 +272,11 @@ takes the window over exactly like `open()` does:
 code-runner.nvim/
 ├── lua/code-runner/
 │   ├── init.lua                          # entry point: setup(), open(), close(), focus(), etc.
+│   ├── syntax.lua                        # syntax highlighting for runner output buffer
 │   ├── utils.lua                         # path utilities: unify_path(), trim()
 │   └── logger.lua                        # derived logger (info/debug/warn/error)
 ├── lua/picker/sources/
 │   └── code-runner.lua                   # picker.nvim source: <Enter> focus, <C-d> stop
-├── syntax/
-│   └── nvim-code-runner.vim              # syntax highlighting for runner output buffer
 ├── test/
 │   ├── minimal_init.lua                  # headless test config
 │   ├── run.lua                           # luaunit test runner

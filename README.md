@@ -298,14 +298,14 @@ runner window.
 ## Two-step Runners
 
 A runner can be a list of two runner specs: the first one compiles, the second
-one runs the compiled target.
+one runs the compiled target. The run spec is optional, when it is omitted the
+compiled target is executed directly:
 
 ```lua
 require('code-runner').setup({
     runners = {
         c = {
             { exe = 'gcc', opt = { '-Wall' } },
-            { exe = '', usestdin = false },
         },
     },
 })
@@ -315,9 +315,15 @@ require('code-runner').setup({
   the option placed before the target (default `'-o'`, `false` to omit it).
 - The compile command is shaped as:
   `exe opt targetopt <target> <file> args`.
-- If compilation succeeds, the target is executed. The second spec, when
-  provided, is merged with the per-call `opts` and its own `exe`/`opt`/`args`
-  are used; when omitted, the target itself is executed.
+- If compilation succeeds, the target is executed. When the run spec is
+  omitted, the target itself is the command, that is what C/C++ runners need.
+- Add a run spec only when the run step needs a wrapper, for example
+  `{ exe = 'valgrind', opt = { '-q' } }` or `{ args = { '-v' } }`: it is merged
+  with the per-call `opts`, its `exe`/`opt`/`args` are put in front of the
+  target and `file` points at the target path.
+- A run spec must have an executable `exe` (or only `args`), an empty `exe = ''`
+  is not a way to say "run the target directly" - `job.start` rejects an empty
+  command and reports `invalid runner command`.
 - If compilation fails, the run step is skipped and `[Done]` shows the failure.
 - The job id returned by `open()` is the same for both steps.
 

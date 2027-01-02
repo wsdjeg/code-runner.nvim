@@ -196,6 +196,8 @@ The `open(spec, opts)` function accepts three runner formats for `spec`:
 3. **Two-step table** - `{ compile_spec, run_spec }` for compile-then-run workflows
    - `compile_spec.targetopt`: option preceding the temp target path (default `'-o'`, `false` to omit)
    - `run_spec` may be omitted, then the compiled target is executed directly
+   - do not use `exe = ''` in `run_spec` to mean "run the target": `resolve_exe` returns `{ '' }`
+     and `job.start` rejects an empty command (`invalid runner command`)
 
 ### open() options
 

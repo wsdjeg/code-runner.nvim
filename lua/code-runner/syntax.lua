@@ -16,6 +16,7 @@ local MATCHES = {
     { 'KeyBindings', [=[\[Error\]]=] },
     { 'RunnerCmd', [=[\(\[Running\]\ \)\@<=.*]=] },
     { 'RunnerCmd', [=[\(\[Compile\]\ \)\@<=.*]=] },
+    { 'RunnerError', [=[\(\[Error\]\ \)\@<=.*]=] },
     { 'DoneSucceeded', [=[\[Done]\(\ exited\ with\ code=0, signal=0\)\@=]=] },
     { 'DoneSucceeded', [=[\[Done]\(\ exited\ with\ code=0 in\)\@=]=] },
     { 'DoneFailed', [=[\[Done]\(\ exited\ with\ code=[^0]\)\@=]=] },
@@ -30,6 +31,7 @@ local MATCHES = {
 ---@type table<string, string>
 local LINKS = {
     RunnerCmd = 'Comment',
+    RunnerError = 'ErrorMsg',
     KeyBindings = 'String',
     DoneSucceeded = 'String',
     DoneFailed = 'WarningMsg',
